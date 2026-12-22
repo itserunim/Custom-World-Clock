@@ -7,78 +7,77 @@ export type ClockDefinition = {
   id: string;
   name: string;
   timeZone: string;
+  weatherLocation?: string;
   color: string;
   isCustom: boolean;
+  size?: "standard" | "wide";
   position: ClockPosition;
 };
 
 export const CLOCK_STORAGE_KEY = "custom-world-clock.clocks";
 
-export const TIME_ZONE_OPTIONS = [
-  { label: "Manila, Philippines", value: "Asia/Manila" },
-  { label: "Tokyo, Japan", value: "Asia/Tokyo" },
-  { label: "Seoul, South Korea", value: "Asia/Seoul" },
-  { label: "Singapore", value: "Asia/Singapore" },
-  { label: "Hong Kong", value: "Asia/Hong_Kong" },
-  { label: "Ho Chi Minh City, Vietnam", value: "Asia/Ho_Chi_Minh" },
-  { label: "Bangkok, Thailand", value: "Asia/Bangkok" },
-  { label: "Jakarta, Indonesia", value: "Asia/Jakarta" },
-  { label: "New Delhi, India", value: "Asia/Kolkata" },
-  { label: "Dubai, UAE", value: "Asia/Dubai" },
-  { label: "London, United Kingdom", value: "Europe/London" },
-  { label: "Lisbon, Portugal", value: "Europe/Lisbon" },
-  { label: "Paris, France", value: "Europe/Paris" },
-  { label: "Berlin, Germany", value: "Europe/Berlin" },
-  { label: "Johannesburg, South Africa", value: "Africa/Johannesburg" },
-  { label: "New York, USA", value: "America/New_York" },
-  { label: "Chicago, USA", value: "America/Chicago" },
-  { label: "Denver, USA", value: "America/Denver" },
-  { label: "Phoenix, USA", value: "America/Phoenix" },
-  { label: "Los Angeles, USA", value: "America/Los_Angeles" },
-  { label: "Toronto, Canada", value: "America/Toronto" },
-  { label: "São Paulo, Brazil", value: "America/Sao_Paulo" },
-  { label: "Sydney, Australia", value: "Australia/Sydney" },
-  { label: "Auckland, New Zealand", value: "Pacific/Auckland" },
-  { label: "UTC", value: "UTC" },
-] as const;
+export type TimeZoneOption = {
+  label: string;
+  value: string;
+};
+
+const timezoneCity = (timeZone: string) =>
+  timeZone.split("/").pop()?.replaceAll("_", " ") ?? timeZone;
+
+const formatTimeZoneLabel = (timeZone: string) => {
+  if (timeZone === "UTC") return "UTC";
+  const parts = timeZone.split("/");
+  return `${timezoneCity(timeZone)}, ${parts[0].replaceAll("_", " ")}`;
+};
+
+export const TIME_ZONE_OPTIONS: TimeZoneOption[] = [
+  ...new Set([...Intl.supportedValuesOf("timeZone"), "UTC"]),
+]
+  .sort((left, right) => left.localeCompare(right))
+  .map((value) => ({ value, label: formatTimeZoneLabel(value) }));
 
 export const DEFAULT_CLOCKS: ClockDefinition[] = [
   {
     id: "manila",
-    name: "PH / SG / MY / CN / TW",
+    name: "ATP / ATSH / ATM / ATC / ATT",
     timeZone: "Asia/Manila",
+    weatherLocation: "Manila",
     color: "#23d5d5",
     isCustom: false,
     position: { x: 0, y: 0 },
   },
   {
     id: "tokyo",
-    name: "Korea / Japan",
+    name: "ATK / ATJ",
     timeZone: "Asia/Tokyo",
+    weatherLocation: "Tokyo",
     color: "#a78bfa",
     isCustom: false,
     position: { x: 374, y: 0 },
   },
   {
     id: "vietnam",
-    name: "Vietnam",
+    name: "ATV",
     timeZone: "Asia/Ho_Chi_Minh",
+    weatherLocation: "Ho Chi Minh City",
     color: "#fbbf24",
     isCustom: false,
     position: { x: 748, y: 0 },
   },
   {
     id: "portugal",
-    name: "Portugal",
+    name: "ATEP",
     timeZone: "Europe/Lisbon",
+    weatherLocation: "Lisbon",
     color: "#fb7185",
     isCustom: false,
     position: { x: 0, y: 224 },
   },
   {
     id: "arizona",
-    name: "Arizona (USA)",
+    name: "ATI - Arizona",
     timeZone: "America/Phoenix",
+    weatherLocation: "Phoenix",
     color: "#60a5fa",
     isCustom: false,
     position: { x: 374, y: 224 },
@@ -108,6 +107,11 @@ const isClockDefinition = (value: unknown): value is ClockDefinition => {
     typeof clock.id !== "string" ||
     typeof clock.name !== "string" ||
     typeof clock.timeZone !== "string" ||
+    (clock.weatherLocation !== undefined &&
+      typeof clock.weatherLocation !== "string") ||
+    (clock.size !== undefined &&
+      clock.size !== "standard" &&
+      clock.size !== "wide") ||
     typeof clock.color !== "string" ||
     !/^#[\da-f]{6}$/i.test(clock.color) ||
     typeof clock.isCustom !== "boolean" ||
