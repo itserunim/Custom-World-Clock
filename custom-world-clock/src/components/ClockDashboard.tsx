@@ -1,7 +1,7 @@
 "use client";
 
-import { useRef, useState, useEffect, useSyncExternalStore } from "react";
-import type { PointerEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { DragEvent } from "react";
 import ClockCard from "@/components/ClockCard";
 import AddClockForm from "@/components/AddClockForm";
 import {
@@ -12,13 +12,6 @@ import {
   subscribeToClocks,
   updateClocks,
 } from "@/lib/clocks.ts";
-
-type DragState = {
-  id: string;
-  pointerId: number;
-  offsetX: number;
-  offsetY: number;
-};
 
 const subscribeToClient = () => () => {};
 const getClientStatus = () => true;
@@ -48,13 +41,11 @@ export default function ClockDashboard() {
   );
 
   const time = isHydrated ? new Date(timestamp) : null;
-  const canvasRef = useRef<HTMLDivElement>(null);
   const fullscreenContainerRef = useRef<HTMLDivElement>(null);
-  const dragRef = useRef<DragState | null>(null);
-
+  const draggedClockIdRef = useRef<string | null>(null);
+  const lastDragTargetRef = useRef<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  // Listen for native fullscreen changes (e.g., pressing ESC)
   useEffect(() => {
     const handleFullscreenChange = () => {
       setIsFullscreen(!!document.fullscreenElement);
@@ -64,27 +55,83 @@ export default function ClockDashboard() {
       document.removeEventListener("fullscreenchange", handleFullscreenChange);
   }, []);
 
-  const handleAddClock = (name: string, timeZone: string, color: string) => {
-    const furthestDown = clocks.reduce(
-      (max, clock) => Math.max(max, clock.position.y),
-      -224,
-    );
-
+  const handleAddClock = (
+    name: string,
+    timeZone: string,
+    color: string,
+    weatherLocation: string,
+  ) => {
     updateClocks((current) => [
       ...current,
       {
         id: `clock-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
         name,
         timeZone,
+        weatherLocation,
         color,
         isCustom: true,
-        position: { x: 0, y: furthestDown + 224 },
+        size: "standard",
+        position: { x: 0, y: 0 },
       },
     ]);
   };
 
   const handleRemoveClock = (id: string) => {
     updateClocks((current) => current.filter((clock) => clock.id !== id));
+  };
+
+  const handleToggleSize = (id: string) => {
+    updateClocks((current) =>
+      current.map((clock) =>
+        clock.id === id
+          ? {
+              ...clock,
+              size: clock.size === "wide" ? "standard" : "wide",
+            }
+          : clock,
+      ),
+    );
+  };
+
+  const handleClockDragStart = (
+    event: DragEvent<HTMLButtonElement>,
+    id: string,
+  ) => {
+    draggedClockIdRef.current = id;
+    lastDragTargetRef.current = null;
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", id);
+  };
+
+  const handleClockDragOver = (
+    event: DragEvent<HTMLElement>,
+    targetId: string,
+  ) => {
+    event.preventDefault();
+    const sourceId = draggedClockIdRef.current;
+    if (!sourceId || sourceId === targetId || lastDragTargetRef.current === targetId) {
+      return;
+    }
+
+    lastDragTargetRef.current = targetId;
+    updateClocks(
+      (current) => {
+        const sourceIndex = current.findIndex((clock) => clock.id === sourceId);
+        const targetIndex = current.findIndex((clock) => clock.id === targetId);
+        if (sourceIndex < 0 || targetIndex < 0) return current;
+        const reordered = [...current];
+        const [movedClock] = reordered.splice(sourceIndex, 1);
+        reordered.splice(targetIndex, 0, movedClock);
+        return reordered;
+      },
+      false,
+    );
+  };
+
+  const handleClockDragEnd = () => {
+    draggedClockIdRef.current = null;
+    lastDragTargetRef.current = null;
+    saveClocks();
   };
 
   const handleResetDashboard = () => {
@@ -103,108 +150,54 @@ export default function ClockDashboard() {
     }
   };
 
-  const handlePointerDown = (
-    event: PointerEvent<HTMLButtonElement>,
-    id: string,
-  ) => {
-    const card = event.currentTarget.closest<HTMLElement>(".clock-card");
-    if (!card) return;
-
-    const cardRect = card.getBoundingClientRect();
-    dragRef.current = {
-      id,
-      pointerId: event.pointerId,
-      offsetX: event.clientX - cardRect.left,
-      offsetY: event.clientY - cardRect.top,
-    };
-    event.currentTarget.setPointerCapture(event.pointerId);
-  };
-
-  const handlePointerMove = (event: PointerEvent<HTMLButtonElement>) => {
-    const drag = dragRef.current;
-    const canvas = canvasRef.current;
-    const card = event.currentTarget.closest<HTMLElement>(".clock-card");
-    if (!drag || drag.pointerId !== event.pointerId || !canvas || !card) return;
-
-    const SNAP_GRID = 20;
-    const canvasRect = canvas.getBoundingClientRect();
-    const maxX = Math.max(0, canvas.clientWidth - card.offsetWidth);
-
-    const rawX =
-      event.clientX - canvasRect.left + canvas.scrollLeft - drag.offsetX;
-    const rawY =
-      event.clientY - canvasRect.top + canvas.scrollTop - drag.offsetY;
-
-    const nextX = Math.min(
-      maxX,
-      Math.max(0, Math.round(rawX / SNAP_GRID) * SNAP_GRID),
-    );
-    const nextY = Math.max(0, Math.round(rawY / SNAP_GRID) * SNAP_GRID);
-
-    updateClocks(
-      (current) =>
-        current.map((clock) =>
-          clock.id === drag.id
-            ? { ...clock, position: { x: nextX, y: nextY } }
-            : clock,
-        ),
-      false,
-    );
-  };
-
-  const handlePointerUp = (event: PointerEvent<HTMLButtonElement>) => {
-    if (dragRef.current?.pointerId === event.pointerId) {
-      dragRef.current = null;
-      saveClocks();
-    }
-  };
-
-  const canvasHeight = Math.max(448, ...clocks.map((c) => c.position.y + 208));
-
   return (
     <main className="dashboard">
-      <div className="dashboard__content">
+      <div className="dashboard__content" ref={fullscreenContainerRef}>
         <header className="dashboard__header">
-          <div className="dashboard__eyebrow">
-            <span className="dashboard__live-dot" />
-            YOUR TIME, AROUND THE WORLD
+          <div className="dashboard__brand">
+            <span aria-hidden="true" className="dashboard__brand-mark">
+              ◷
+            </span>
+            <span>MERIDIAN</span>
           </div>
-          <h1 className="dashboard__title">
-            Every place has
-            <br />
-            <span>its own moment.</span>
-          </h1>
-          <p className="dashboard__intro">
-            A little closer to everywhere. Add your places, then make the clock
-            wall your own.
-          </p>
+          <div className="dashboard__header-actions">
+            <span className="dashboard__live-status">
+              <span className="dashboard__live-dot" />
+              LIVE WORLD TIME
+            </span>
+            <AddClockForm onAddClock={handleAddClock} />
+          </div>
         </header>
-
-        <AddClockForm onAddClock={handleAddClock} />
 
         <section aria-labelledby="clocks-title" className="clock-section">
           <div className="clock-section__heading">
             <div>
-              <p className="section-kicker">YOUR WORLD</p>
-              <div className="flex items-center gap-4">
-                <h2 id="clocks-title">World clocks</h2>
-                <button
-                  onClick={handleResetDashboard}
-                  className="text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-300 px-3 py-1.5 rounded-md transition-colors border border-zinc-700"
-                >
-                  Reset Defaults
-                </button>
-                <button
-                  onClick={toggleFullscreen}
-                  className="text-xs bg-emerald-900/40 hover:bg-emerald-900/60 text-emerald-400 px-3 py-1.5 rounded-md transition-colors border border-emerald-800/50 flex items-center gap-2"
-                >
-                  {isFullscreen ? "Exit Fullscreen" : "Fullscreen View"}
-                </button>
-              </div>
+              <p className="section-kicker">YOUR WORLD, IN SYNC</p>
+              <h1 id="clocks-title">
+                Time, <span>everywhere.</span>
+              </h1>
+              <p className="clock-section__intro">
+                Keep your favorite places close, wherever the day takes you.
+              </p>
             </div>
-            <p className="clock-section__tip">
-              <span aria-hidden="true">⠿</span> Drag the handle to rearrange
-            </p>
+            <div className="clock-section__actions">
+              <span className="clock-section__tip">Drag to rearrange</span>
+              <button
+                className="utility-button"
+                onClick={handleResetDashboard}
+                type="button"
+              >
+                Restore defaults
+              </button>
+              <button
+                className="utility-button utility-button--highlight"
+                onClick={toggleFullscreen}
+                type="button"
+              >
+                {isFullscreen ? "Exit full screen" : "Expand view"}
+                <span aria-hidden="true">{isFullscreen ? "↙" : "↗"}</span>
+              </button>
+            </div>
           </div>
 
           {storageError && (
@@ -213,45 +206,33 @@ export default function ClockDashboard() {
             </p>
           )}
 
-          {/* Fullscreen Wrapper */}
           <div
-            ref={fullscreenContainerRef}
-            className={
-              isFullscreen
-                ? "bg-[#10110f] p-8 overflow-auto h-screen w-screen"
-                : ""
-            }
+            aria-label="World clocks"
+            className="clock-grid"
+            data-fullscreen={isFullscreen}
           >
-            <div
-              aria-label="Draggable world clocks"
-              className="clock-canvas"
-              ref={canvasRef}
-              style={{ height: canvasHeight }}
-            >
-              {isHydrated && time ? (
-                clocks.map((clock) => (
-                  <ClockCard
-                    clock={clock}
-                    key={clock.id}
-                    onPointerDown={handlePointerDown}
-                    onPointerMove={handlePointerMove}
-                    onPointerUp={handlePointerUp}
-                    onRemove={handleRemoveClock}
-                    time={time}
-                  />
-                ))
-              ) : (
-                <p className="clock-canvas__loading">
-                  Tuning into the world...
-                </p>
-              )}
-            </div>
+            {isHydrated && time ? (
+              clocks.map((clock) => (
+                <ClockCard
+                  clock={clock}
+                  key={clock.id}
+                  onRemove={handleRemoveClock}
+                  onToggleSize={handleToggleSize}
+                  onDragStart={handleClockDragStart}
+                  onDragOver={handleClockDragOver}
+                  onDragEnd={handleClockDragEnd}
+                  time={time}
+                />
+              ))
+            ) : (
+              <p className="clock-grid__loading">Tuning into the world...</p>
+            )}
           </div>
         </section>
 
         <footer className="dashboard__footer">
-          <span>TIME IS BETTER WHEN IT BRINGS US CLOSER.</span>
-          <span>UPDATED EVERY SECOND</span>
+          <span>ONE WORLD. MANY MOMENTS.</span>
+          <span>TIME UPDATES EVERY SECOND</span>
         </footer>
       </div>
     </main>
